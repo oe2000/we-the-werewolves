@@ -63,22 +63,35 @@ npm run build   # production bundle
 The test suite covers the rules and the host loop over an in-memory transport. It deliberately
 does not mock WebRTC — `?netcheck=1` is how that part gets verified, against the real broker.
 
-## Deploying to GitHub Pages
+## Deploying
 
-Every push to `main` runs the tests, builds with the right sub-path, and force-pushes the result
-to a `gh-pages` branch. Pages serves that branch, and creating it is what switches Pages on, so
-there is nothing to configure by hand.
+Every push to `main` runs the tests, builds, and force-pushes the result to a `gh-pages` branch.
+That branch holds build output only and is rewritten on every deploy — don't commit to it.
 
-The one repo setting it does rely on is **Settings → Actions → General → Workflow permissions**
-being **Read and write**. New repos default to read-only, in which case the publish step fails
-with a 403 and that is the thing to change.
+Assets are built with relative paths (`base: './'`), so one build runs from the root of a domain,
+a Pages project sub-path, a CDN proxy, or a folder on disk, with nothing to configure per host.
 
-`gh-pages` holds build output only and is rewritten every deploy — never commit to it, and read
-nothing into its history.
+**Turning Pages on is a one-time manual step** and cannot be automated. The `GITHUB_TOKEN` a
+workflow gets cannot create a Pages site — `actions/configure-pages` can read a configuration but
+not bring one into being, and `enablement: true` needs admin rights the token does not have.
+Creating a `gh-pages` branch does not switch Pages on either; that behaviour was retired. So: in
+**Settings → Pages**, set **Source** to **Deploy from a branch**, pick `gh-pages` and `/ (root)`,
+and press **Save**. Every push republishes after that.
 
-The build reads `VITE_BASE` so the bundle works from `https://<user>.github.io/<repo>/` whatever
-you called the repo. Locally the default is `/we-the-werewolves/`; change it in
-`vite.config.ts` if your repo has a different name and you want `npm run dev` to match.
+The publish step also needs **Settings → Actions → General → Workflow permissions** on **Read and
+write**. New repos default to read-only, in which case the push fails with a 403.
+
+### Without touching any settings
+
+Because the bundle is base-independent, githack will serve it straight off the branch, free and
+with no account:
+
+```
+https://raw.githack.com/oe2000/we-the-werewolves/gh-pages/index.html
+```
+
+That is a courtesy service on someone else's bandwidth, meant for development rather than a
+permanent home — fine for getting a game going tonight, not a substitute for Pages.
 
 ## How it works
 

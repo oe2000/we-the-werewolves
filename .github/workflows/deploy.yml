@@ -33,13 +33,9 @@ jobs:
 
       - run: npm test
 
-      # Vite needs to know the sub-path Pages will serve this from. Derived
-      # from the repo name so a fork or a rename needs no edit here.
-      - name: Build
-        run: |
-          export VITE_BASE="/${GITHUB_REPOSITORY#*/}/"
-          echo "building for base $VITE_BASE"
-          npm run build
+      # The bundle uses relative asset paths, so it needs no knowledge of the
+      # sub-path it will be served from and the same output works everywhere.
+      - run: npm run build
 
       # Pages serves a branch through Jekyll by default, which discards any
       # path starting with an underscore. This opts out.

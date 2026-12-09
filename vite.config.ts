@@ -1,13 +1,12 @@
-/// <reference types="node" />
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
-// GitHub Pages serves a project site from /<repo-name>/.
-// Override with VITE_BASE=/other-name/ if the repo is named differently.
-const base = process.env.VITE_BASE ?? '/we-the-werewolves/'
-
+// Relative asset paths, so one build runs from anywhere: the root of a domain,
+// a GitHub Pages project sub-path, a CDN proxy, or a folder on disk. The app is
+// a single screen state machine with no router and no sub-paths of its own,
+// which is what makes a relative base safe here.
 export default defineConfig({
-  base,
+  base: './',
   plugins: [react()],
   server: { host: true },
   test: {
