@@ -1,6 +1,7 @@
 # We the Werewolves
 
-**[Play it](https://oe2000.github.io/we-the-werewolves/)**
+**[Play it](https://oe2000.github.io/we-the-werewolves/)** — live once Pages is switched on. See
+[Deploying](#deploying) for that one-time step, and for a mirror that needs no setup at all.
 
 A social deduction game for 5–16 players in the browser. Twenty-six roles across three teams,
 three phases to a round, and a private letter economy. One player opens a table and reads out a
@@ -84,14 +85,20 @@ write**. New repos default to read-only, in which case the push fails with a 403
 ### Without touching any settings
 
 Because the bundle is base-independent, githack will serve it straight off the branch, free and
-with no account:
+with no account. Pin it to the current `gh-pages` commit, which is immutable and therefore always
+fresh:
 
 ```
-https://raw.githack.com/oe2000/we-the-werewolves/gh-pages/index.html
+git ls-remote origin gh-pages          # take the sha
+https://rawcdn.githack.com/oe2000/we-the-werewolves/<sha>/index.html
 ```
 
-That is a courtesy service on someone else's bandwidth, meant for development rather than a
-permanent home — fine for getting a game going tonight, not a substitute for Pages.
+The branch-ref form, `https://raw.githack.com/oe2000/we-the-werewolves/gh-pages/index.html`,
+updates itself but can keep serving the previous build for a while after a deploy, which breaks
+the page whenever the asset hashes changed. Prefer the pinned URL and re-pin after each deploy.
+
+Either way this is a courtesy service on someone else's bandwidth, meant for development rather
+than a permanent home — fine for getting a game going tonight, not a substitute for Pages.
 
 ## How it works
 
