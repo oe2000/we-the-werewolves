@@ -56,7 +56,7 @@ deployed site too, so it is the first thing to try when someone says they cannot
 fails, a firewall or VPN is blocking UDP.
 
 ```
-npm test        # 86 engine and host-loop tests
+npm test        # 89 engine and host-loop tests
 npm run build   # production bundle
 ```
 

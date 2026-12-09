@@ -141,6 +141,39 @@ describe('the host loop', () => {
     host.dispose()
   })
 
+  it('turns away a seat with no name rather than inventing one', async () => {
+    const { host, pair } = await tableOf(4)
+    const nameless = new GameClient({ transport: pair.connect(), name: '   ', secret: 'blank' })
+    await settle()
+
+    expect(nameless.status).toBe('rejected')
+    expect(nameless.rejection).toMatch(/name/i)
+
+    const snap = host.snapshot()
+    if (snap.kind !== 'lobby') throw new Error('expected lobby')
+    expect(snap.lobby.seats).toHaveLength(4)
+    expect(snap.lobby.seats.map((s) => s.name)).not.toContain('Stranger')
+    host.dispose()
+  })
+
+  it('refuses to open a table without a host name', () => {
+    const pair = createLocalPair('HOTST')
+    expect(
+      () => new GameHost({ transport: pair.host, hostName: '  ', hostSecret: 's', tickMs: 100000 }),
+    ).toThrow(/name/i)
+  })
+
+  it('suffixes a duplicate name instead of renaming the player', async () => {
+    const { host, pair } = await tableOf(3)
+    new GameClient({ transport: pair.connect(), name: 'Mara', secret: 'dup' })
+    await settle()
+
+    const snap = host.snapshot()
+    if (snap.kind !== 'lobby') throw new Error('expected lobby')
+    expect(snap.lobby.seats.map((s) => s.name)).toEqual(['Mara', 'P1', 'P2', 'Mara 2'])
+    host.dispose()
+  })
+
   it('runs the phase clock', async () => {
     vi.useFakeTimers()
     const pair = createLocalPair('HOTST')

@@ -60,7 +60,6 @@ export function Home({ lobbying }: { lobbying: Lobbying }) {
             value={name}
             maxLength={16}
             onChange={(e) => setName(e.target.value)}
-            placeholder="Mara"
             autoComplete="off"
           />
         </div>

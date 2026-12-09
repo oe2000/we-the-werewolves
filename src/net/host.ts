@@ -63,9 +63,12 @@ export class GameHost {
     this.transport = opts.transport
     this.code = opts.transport.code
 
+    const hostName = opts.hostName.trim().slice(0, 16)
+    if (!hostName) throw new Error('The host needs a name before opening a table.')
+
     this.seats.push({
       id: this.hostId,
-      name: opts.hostName.trim() || 'Host',
+      name: hostName,
       secret: opts.hostSecret,
       isHost: true,
       connId: null,
@@ -175,9 +178,15 @@ export class GameHost {
       return
     }
 
+    const name = msg.name.trim().slice(0, 16)
+    if (!name) {
+      this.transport.send(connId, { t: 'rejected', reason: 'Give a name to take a seat.' })
+      return
+    }
+
     const seat: Seat = {
       id: `p${++this.seatSeq}`,
-      name: this.uniqueName(msg.name),
+      name: this.uniqueName(name),
       secret: msg.secret,
       isHost: false,
       connId,
@@ -206,8 +215,10 @@ export class GameHost {
 
   // ── lobby ────────────────────────────────────────────────────────
 
-  private uniqueName(raw: string): string {
-    const base = (raw || 'Stranger').trim().slice(0, 16) || 'Stranger'
+  // Disambiguates a collision with a suffix. It never invents a name: a seat is
+  // only ever called what its player typed, so a blank is refused in handleJoin
+  // rather than papered over with a placeholder.
+  private uniqueName(base: string): string {
     if (!this.seats.some((s) => s.name.toLowerCase() === base.toLowerCase())) return base
     for (let i = 2; i < 40; i++) {
       const candidate = `${base} ${i}`
