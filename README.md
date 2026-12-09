@@ -1,7 +1,6 @@
 # We the Werewolves
 
-**[Play it](https://oe2000.github.io/we-the-werewolves/)** — live once Pages is switched on. See
-[Deploying](#deploying) for that one-time step, and for a mirror that needs no setup at all.
+**[Play it](https://oe2000.github.io/we-the-werewolves/)**
 
 A social deduction game for 5–16 players in the browser. Twenty-six roles across three teams,
 three phases to a round, and a private letter economy. One player opens a table and reads out a
@@ -72,33 +71,36 @@ That branch holds build output only and is rewritten on every deploy — don't c
 Assets are built with relative paths (`base: './'`), so one build runs from the root of a domain,
 a Pages project sub-path, a CDN proxy, or a folder on disk, with nothing to configure per host.
 
-**Turning Pages on is a one-time manual step** and cannot be automated. The `GITHUB_TOKEN` a
-workflow gets cannot create a Pages site — `actions/configure-pages` can read a configuration but
-not bring one into being, and `enablement: true` needs admin rights the token does not have.
-Creating a `gh-pages` branch does not switch Pages on either; that behaviour was retired. So: in
-**Settings → Pages**, set **Source** to **Deploy from a branch**, pick `gh-pages` and `/ (root)`,
-and press **Save**. Every push republishes after that.
+### Setting it up on a fork
 
-The publish step also needs **Settings → Actions → General → Workflow permissions** on **Read and
-write**. New repos default to read-only, in which case the push fails with a 403.
+Two settings, once, both of which only a repo admin can change:
 
-### Without touching any settings
+- **Settings → Pages** — **Source** to **Deploy from a branch**, then `gh-pages` and `/ (root)`.
+- **Settings → Actions → General → Workflow permissions** — **Read and write**, or the publish
+  step fails with a 403. New repos default to read-only.
 
-Because the bundle is base-independent, githack will serve it straight off the branch, free and
-with no account. Pin it to the current `gh-pages` commit, which is immutable and therefore always
-fresh:
+The first of those cannot be automated, so don't try. A workflow's `GITHUB_TOKEN` cannot create a
+Pages site: `actions/configure-pages` reads an existing configuration but cannot bring one into
+being, and `enablement: true` needs admin rights the token does not have. Pushing a `gh-pages`
+branch does not switch Pages on either — that behaviour was retired.
+
+### Serving it without any settings at all
+
+Because the bundle is base-independent, githack will serve it off the branch, free and with no
+account — useful for a fork, a review build, or a branch you don't want published:
 
 ```
 git ls-remote origin gh-pages          # take the sha
 https://rawcdn.githack.com/oe2000/we-the-werewolves/<sha>/index.html
 ```
 
-The branch-ref form, `https://raw.githack.com/oe2000/we-the-werewolves/gh-pages/index.html`,
-updates itself but can keep serving the previous build for a while after a deploy, which breaks
-the page whenever the asset hashes changed. Prefer the pinned URL and re-pin after each deploy.
+Pin it to a commit as above. The branch-ref form,
+`https://raw.githack.com/oe2000/we-the-werewolves/gh-pages/index.html`, updates itself but can
+keep serving the previous build well past its `max-age`, which 404s the assets whenever their
+hashes changed.
 
-Either way this is a courtesy service on someone else's bandwidth, meant for development rather
-than a permanent home — fine for getting a game going tonight, not a substitute for Pages.
+It is a courtesy service on someone else's bandwidth, meant for development rather than a
+permanent home.
 
 ## How it works
 
