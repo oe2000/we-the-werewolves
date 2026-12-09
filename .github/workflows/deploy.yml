@@ -5,18 +5,21 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Publishing is a force-push of the built site to the gh-pages branch, so this
+# needs write access to the repo rather than the pages/id-token pair the
+# actions/deploy-pages route uses. The upside is that it needs no Pages site to
+# exist beforehand: creating the gh-pages branch is what turns Pages on.
 permissions:
-  contents: read
-  pages: write
-  id-token: write
+  contents: write
 
-# Let a newer push cancel an in-flight deploy, but never a running one.
+# Let a newer push queue behind a running deploy rather than cancel it, so the
+# branch is never left holding a half-written build.
 concurrency:
   group: pages
   cancel-in-progress: false
 
 jobs:
-  build:
+  deploy:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,26 +33,27 @@ jobs:
 
       - run: npm test
 
-      # Vite needs to know the sub-path GitHub Pages will serve this from.
-      - run: npm run build
+      # Vite needs to know the sub-path Pages will serve this from. Derived
+      # from the repo name so a fork or a rename needs no edit here.
+      - name: Build
+        run: |
+          export VITE_BASE="/${GITHUB_REPOSITORY#*/}/"
+          echo "building for base $VITE_BASE"
+          npm run build
+
+      # Pages serves a branch through Jekyll by default, which discards any
+      # path starting with an underscore. This opts out.
+      - run: touch dist/.nojekyll
+
+      - name: Publish dist to gh-pages
+        run: |
+          cd dist
+          git init -q -b gh-pages
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Deploy $GITHUB_SHA"
+          git push -q --force \
+            "https://x-access-token:$GITHUB_TOKEN@github.com/$GITHUB_REPOSITORY.git" gh-pages
         env:
-          VITE_BASE: /${{ github.event.repository.name }}/
-
-      # Reads the Pages config. It cannot create it: enablement: true needs a
-      # token with admin rights, which the default GITHUB_TOKEN lacks, so
-      # Pages has to be switched to the Actions source once by hand.
-      - uses: actions/configure-pages@v5
-
-      - uses: actions/upload-pages-artifact@v3
-        with:
-          path: dist
-
-  deploy:
-    needs: build
-    runs-on: ubuntu-latest
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

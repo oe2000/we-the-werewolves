@@ -65,11 +65,16 @@ does not mock WebRTC — `?netcheck=1` is how that part gets verified, against t
 
 ## Deploying to GitHub Pages
 
-One setting, once: under **Settings → Pages**, set **Source** to **GitHub Actions**.
+Every push to `main` runs the tests, builds with the right sub-path, and force-pushes the result
+to a `gh-pages` branch. Pages serves that branch, and creating it is what switches Pages on, so
+there is nothing to configure by hand.
 
-After that every push to `main` runs the tests, builds with the right sub-path, and publishes.
-Until that setting is changed the `configure-pages` step fails and the deploy is skipped — the
-default workflow token is not allowed to enable Pages on your behalf.
+The one repo setting it does rely on is **Settings → Actions → General → Workflow permissions**
+being **Read and write**. New repos default to read-only, in which case the publish step fails
+with a 403 and that is the thing to change.
+
+`gh-pages` holds build output only and is rewritten every deploy — never commit to it, and read
+nothing into its history.
 
 The build reads `VITE_BASE` so the bundle works from `https://<user>.github.io/<repo>/` whatever
 you called the repo. Locally the default is `/we-the-werewolves/`; change it in
