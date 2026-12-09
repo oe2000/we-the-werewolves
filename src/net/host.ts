@@ -1,0 +1,349 @@
+import {
+  applyCommand,
+  beginGame,
+  forceAdvance,
+  setConnected,
+  tick,
+  type Command,
+} from '../game/engine'
+import { createGame, suggestedCounts, validateSetup, type LobbySeat } from '../game/setup'
+import { DEFAULT_SETTINGS, MAX_PLAYERS, type GameState, type RoleId, type Settings } from '../game/types'
+import { redactForPlayer } from '../game/view'
+import { newSeed } from '../game/rng'
+import type { HostMsg, HostSnapshot, LobbyAction, LobbyView } from './protocol'
+import type { HostTransport } from './transport'
+
+interface Seat {
+  id: string
+  name: string
+  secret: string
+  isHost: boolean
+  connId: string | null
+  connected: boolean
+}
+
+export interface GameHostOptions {
+  transport: HostTransport
+  hostName: string
+  hostSecret: string
+  /** Polling interval for phase timers. */
+  tickMs?: number
+}
+
+/**
+ * The authoritative game server, living in the host's browser.
+ *
+ * Every client only ever receives `redactForPlayer`, so a player's role,
+ * letters and pending actions never leave this object.
+ */
+export class GameHost {
+  readonly code: string
+  readonly hostId = 'p-host'
+
+  private transport: HostTransport
+  private seats: Seat[] = []
+  private state: GameState | null = null
+  private banned = new Set<RoleId>()
+  private settings: Settings = { ...DEFAULT_SETTINGS }
+  private countsTouched = false
+  private subs = new Set<() => void>()
+  private timer: ReturnType<typeof setInterval>
+  private seatSeq = 0
+  private _version = 0
+
+  /**
+   * Bumped on every push. Subscribers read this rather than a fresh object,
+   * so a listener that attaches late still notices it missed something.
+   */
+  get version(): number {
+    return this._version
+  }
+
+  constructor(opts: GameHostOptions) {
+    this.transport = opts.transport
+    this.code = opts.transport.code
+
+    this.seats.push({
+      id: this.hostId,
+      name: opts.hostName.trim() || 'Host',
+      secret: opts.hostSecret,
+      isHost: true,
+      connId: null,
+      connected: true,
+    })
+    this.syncSuggestedCounts()
+
+    this.transport.onMessage((connId, msg) => this.handle(connId, msg))
+    this.transport.onLeave((connId) => this.handleLeave(connId))
+
+    this.timer = setInterval(() => {
+      if (this.state && tick(this.state)) this.pushAll()
+    }, opts.tickMs ?? 500)
+  }
+
+  // ── local host UI ────────────────────────────────────────────────
+
+  subscribe(cb: () => void): () => void {
+    this.subs.add(cb)
+    return (): void => {
+      this.subs.delete(cb)
+    }
+  }
+
+  snapshot(): HostSnapshot {
+    if (!this.state) return { kind: 'lobby', lobby: this.lobbyView(this.hostId) }
+    return { kind: 'game', view: redactForPlayer(this.state, this.hostId) }
+  }
+
+  /** A command from the host's own seat. */
+  command(cmd: Command): { ok: boolean; error?: string } {
+    if (!this.state) return { ok: false, error: 'The game has not begun.' }
+    const res = applyCommand(this.state, this.hostId, cmd)
+    this.afterMutation()
+    return res.ok ? { ok: true } : { ok: false, error: res.error }
+  }
+
+  lobbyAction(action: LobbyAction): { ok: boolean; error?: string } {
+    return this.runLobbyAction(this.hostId, action)
+  }
+
+  dispose(): void {
+    clearInterval(this.timer)
+    this.transport.close()
+    this.subs.clear()
+  }
+
+  // ── wire handling ────────────────────────────────────────────────
+
+  private handle(connId: string, msg: unknown): void {
+    const m = msg as { t?: string } | null
+    if (!m || typeof m.t !== 'string') return
+
+    if (m.t === 'ping') {
+      this.transport.send(connId, { t: 'pong' })
+      return
+    }
+
+    if (m.t === 'join') {
+      this.handleJoin(connId, m as { t: 'join'; name: string; secret: string })
+      return
+    }
+
+    const seat = this.seats.find((s) => s.connId === connId)
+    if (!seat) {
+      this.transport.send(connId, { t: 'rejected', reason: 'Join the table first.' })
+      return
+    }
+
+    if (m.t === 'cmd') {
+      if (!this.state) {
+        this.transport.send(connId, { t: 'error', message: 'The game has not begun.' })
+        return
+      }
+      const res = applyCommand(this.state, seat.id, (m as { cmd: Command }).cmd)
+      if (!res.ok) this.transport.send(connId, { t: 'error', message: res.error })
+      this.afterMutation()
+      return
+    }
+
+    if (m.t === 'lobby') {
+      const res = this.runLobbyAction(seat.id, (m as { action: LobbyAction }).action)
+      if (!res.ok) this.transport.send(connId, { t: 'error', message: res.error ?? 'Refused.' })
+      return
+    }
+  }
+
+  private handleJoin(connId: string, msg: { name: string; secret: string }): void {
+    const existing = this.seats.find((s) => s.secret === msg.secret)
+
+    if (existing) {
+      // Reclaiming a seat after a refresh or a dropped connection.
+      existing.connId = connId
+      existing.connected = true
+      if (this.state) setConnected(this.state, existing.id, true)
+      this.transport.send(connId, { t: 'welcome', playerId: existing.id, code: this.code })
+      this.pushAll()
+      return
+    }
+
+    if (this.state) {
+      this.transport.send(connId, { t: 'rejected', reason: 'That game is already under way.' })
+      return
+    }
+    if (this.seats.length >= MAX_PLAYERS) {
+      this.transport.send(connId, { t: 'rejected', reason: 'The table is full.' })
+      return
+    }
+
+    const seat: Seat = {
+      id: `p${++this.seatSeq}`,
+      name: this.uniqueName(msg.name),
+      secret: msg.secret,
+      isHost: false,
+      connId,
+      connected: true,
+    }
+    this.seats.push(seat)
+    this.syncSuggestedCounts()
+    this.transport.send(connId, { t: 'welcome', playerId: seat.id, code: this.code })
+    this.pushAll()
+  }
+
+  private handleLeave(connId: string): void {
+    const seat = this.seats.find((s) => s.connId === connId)
+    if (!seat) return
+    seat.connId = null
+    seat.connected = false
+    if (this.state) {
+      setConnected(this.state, seat.id, false)
+    } else {
+      // Nobody is invested yet, so free the chair.
+      this.seats = this.seats.filter((s) => s.id !== seat.id)
+      this.syncSuggestedCounts()
+    }
+    this.pushAll()
+  }
+
+  // ── lobby ────────────────────────────────────────────────────────
+
+  private uniqueName(raw: string): string {
+    const base = (raw || 'Stranger').trim().slice(0, 16) || 'Stranger'
+    if (!this.seats.some((s) => s.name.toLowerCase() === base.toLowerCase())) return base
+    for (let i = 2; i < 40; i++) {
+      const candidate = `${base} ${i}`
+      if (!this.seats.some((s) => s.name.toLowerCase() === candidate.toLowerCase())) return candidate
+    }
+    return `${base} ${Date.now() % 1000}`
+  }
+
+  private get playingCount(): number {
+    return this.settings.hostPlays ? this.seats.length : this.seats.length - 1
+  }
+
+  private syncSuggestedCounts(): void {
+    if (this.countsTouched) return
+    const { wolfCount, neutralCount } = suggestedCounts(Math.max(1, this.playingCount))
+    this.settings.wolfCount = wolfCount
+    this.settings.neutralCount = neutralCount
+  }
+
+  private lobbyView(forSeat: string): LobbyView {
+    const banned = [...this.banned]
+    return {
+      code: this.code,
+      you: forSeat,
+      isHost: forSeat === this.hostId,
+      seats: this.seats.map((s) => ({
+        id: s.id,
+        name: s.name,
+        isHost: s.isHost,
+        connected: s.connected,
+      })),
+      banned,
+      settings: { ...this.settings },
+      problems: validateSetup(this.playingCount, banned, this.settings),
+      suggested: suggestedCounts(Math.max(1, this.playingCount)),
+      playingCount: this.playingCount,
+    }
+  }
+
+  private runLobbyAction(seatId: string, action: LobbyAction): { ok: boolean; error?: string } {
+    if (seatId !== this.hostId) return { ok: false, error: 'Only the host decides that.' }
+
+    switch (action.a) {
+      case 'setBan':
+        if (this.state) return { ok: false, error: 'Too late to change the deck.' }
+        if (action.banned) this.banned.add(action.role)
+        else this.banned.delete(action.role)
+        break
+
+      case 'setBans':
+        if (this.state) return { ok: false, error: 'Too late to change the deck.' }
+        this.banned = new Set(action.roles)
+        break
+
+      case 'setSettings': {
+        const patch = action.patch
+        if (this.state) {
+          // Mid-game the host may still retune the clocks.
+          const clocks: Settings = {
+            ...this.state.settings,
+            daySeconds: patch.daySeconds ?? this.state.settings.daySeconds,
+            afternoonSeconds: patch.afternoonSeconds ?? this.state.settings.afternoonSeconds,
+            nightSeconds: patch.nightSeconds ?? this.state.settings.nightSeconds,
+          }
+          this.state.settings = clocks
+          break
+        }
+        if (patch.wolfCount != null || patch.neutralCount != null) this.countsTouched = true
+        this.settings = { ...this.settings, ...patch }
+        if (patch.hostPlays != null) this.syncSuggestedCounts()
+        break
+      }
+
+      case 'kick': {
+        if (this.state) return { ok: false, error: 'Too late to remove anyone.' }
+        if (action.playerId === this.hostId) return { ok: false, error: 'You cannot remove yourself.' }
+        const seat = this.seats.find((s) => s.id === action.playerId)
+        if (seat?.connId) this.transport.send(seat.connId, { t: 'rejected', reason: 'The host removed you.' })
+        this.seats = this.seats.filter((s) => s.id !== action.playerId)
+        this.syncSuggestedCounts()
+        break
+      }
+
+      case 'start': {
+        if (this.state) return { ok: false, error: 'Already under way.' }
+        const problems = validateSetup(this.playingCount, [...this.banned], this.settings)
+        if (problems.length) return { ok: false, error: problems[0].message }
+        const seats: LobbySeat[] = this.seats.map((s) => ({
+          id: s.id,
+          name: s.name,
+          isHost: s.isHost,
+          connected: s.connected,
+        }))
+        this.state = createGame({
+          code: this.code,
+          seats,
+          banned: [...this.banned],
+          settings: { ...this.settings },
+          seed: newSeed(),
+        })
+        beginGame(this.state)
+        break
+      }
+
+      case 'forceAdvance':
+        if (!this.state) return { ok: false, error: 'Nothing to advance.' }
+        forceAdvance(this.state)
+        break
+
+      case 'restart':
+        this.state = null
+        this.countsTouched = false
+        this.syncSuggestedCounts()
+        break
+    }
+
+    this.pushAll()
+    return { ok: true }
+  }
+
+  // ── pushing views ────────────────────────────────────────────────
+
+  private afterMutation(): void {
+    if (this.state) tick(this.state)
+    this.pushAll()
+  }
+
+  private pushAll(): void {
+    this._version += 1
+    for (const seat of this.seats) {
+      if (!seat.connId) continue
+      const msg: HostMsg = this.state
+        ? { t: 'view', view: redactForPlayer(this.state, seat.id) }
+        : { t: 'lobby', lobby: this.lobbyView(seat.id) }
+      this.transport.send(seat.connId, msg)
+    }
+    for (const cb of this.subs) cb()
+  }
+}
