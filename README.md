@@ -65,12 +65,11 @@ does not mock WebRTC — `?netcheck=1` is how that part gets verified, against t
 
 ## Deploying to GitHub Pages
 
-Push to `main` and that is all. The workflow in `.github/workflows/deploy.yml` runs the tests,
-builds with the right sub-path, turns Pages on if it is not on already, and publishes.
+One setting, once: under **Settings → Pages**, set **Source** to **GitHub Actions**.
 
-If the `configure-pages` step fails with a permissions error, your account or organisation does
-not allow a workflow to enable Pages — set **Source** to **GitHub Actions** yourself under
-**Settings → Pages**, then re-run the job.
+After that every push to `main` runs the tests, builds with the right sub-path, and publishes.
+Until that setting is changed the `configure-pages` step fails and the deploy is skipped — the
+default workflow token is not allowed to enable Pages on your behalf.
 
 The build reads `VITE_BASE` so the bundle works from `https://<user>.github.io/<repo>/` whatever
 you called the repo. Locally the default is `/we-the-werewolves/`; change it in

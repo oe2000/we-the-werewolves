@@ -35,11 +35,10 @@ jobs:
         env:
           VITE_BASE: /${{ github.event.repository.name }}/
 
-      # enablement turns Pages on the first time this runs, so there is no
-      # manual trip to Settings -> Pages.
+      # Reads the Pages config. It cannot create it: enablement: true needs a
+      # token with admin rights, which the default GITHUB_TOKEN lacks, so
+      # Pages has to be switched to the Actions source once by hand.
       - uses: actions/configure-pages@v5
-        with:
-          enablement: true
 
       - uses: actions/upload-pages-artifact@v3
         with:
