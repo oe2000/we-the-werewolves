@@ -13,7 +13,7 @@ import type { Command } from '../game/engine'
 import { GameClient } from '../net/client'
 import { GameHost } from '../net/host'
 import { mySecret } from '../net/code'
-import { createPeerHost, connectPeerClient } from '../net/peer'
+import { createRelayHost, connectRelayClient } from '../net/relay'
 import type { HostSnapshot, LobbyAction } from '../net/protocol'
 import type { ClientTransport, HostTransport } from '../net/transport'
 
@@ -27,6 +27,12 @@ export interface Session {
   error: string | null
   /** Set when the session is over for good. */
   dead: string | null
+  /**
+   * Four characters derived from the host's key. The relay is a public broker,
+   * so a host and a player comparing these out loud is the check that nobody is
+   * impersonating the table they meant to join.
+   */
+  safety?: string
   send(cmd: Command): void
   lobby(action: LobbyAction): void
   clearError(): void
@@ -121,8 +127,8 @@ export function useClientSession(client: GameClient | null): Session {
 export type Connection =
   | { k: 'home' }
   | { k: 'busy'; what: string }
-  | { k: 'host'; host: GameHost }
-  | { k: 'guest'; client: GameClient }
+  | { k: 'host'; host: GameHost; safety?: string; broker?: string }
+  | { k: 'guest'; client: GameClient; safety?: string; broker?: string }
   | { k: 'failed'; message: string }
 
 export interface Lobbying {
@@ -149,10 +155,15 @@ export function useConnection(): Lobbying {
   const openTable = async (name: string): Promise<void> => {
     setConnection({ k: 'busy', what: 'Opening a table' })
     try {
-      const transport = await createPeerHost()
+      const transport = await createRelayHost()
       const host = new GameHost({ transport, hostName: name, hostSecret: mySecret() })
       live.current = host
-      setConnection({ k: 'host', host })
+      setConnection({
+        k: 'host',
+        host,
+        safety: transport.safetyNumber,
+        broker: transport.brokerLabel,
+      })
     } catch (err) {
       setConnection({ k: 'failed', message: (err as Error).message })
     }
@@ -161,10 +172,15 @@ export function useConnection(): Lobbying {
   const joinTable = async (code: string, name: string): Promise<void> => {
     setConnection({ k: 'busy', what: `Looking for ${code}` })
     try {
-      const transport = await connectPeerClient(code)
+      const transport = await connectRelayClient(code)
       const client = new GameClient({ transport, name, secret: mySecret() })
       live.current = client
-      setConnection({ k: 'guest', client })
+      setConnection({
+        k: 'guest',
+        client,
+        safety: transport.safetyNumber,
+        broker: transport.brokerLabel,
+      })
     } catch (err) {
       setConnection({ k: 'failed', message: (err as Error).message })
     }

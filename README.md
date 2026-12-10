@@ -50,18 +50,18 @@ the fastest way to walk a scenario through, and it exercises exactly the same ho
 real game.
 
 **Checking the connection:** append `?netcheck=1`. That opens a real table and dials it from a
-second peer in the same page, so it exercises the whole WebRTC path — registering the lobby code
-with the public broker, bringing up the data channel, and getting a view back. It works on the
+second connection in the same page, so it exercises the whole relay path — reaching a broker,
+claiming a code, agreeing a key, and getting an encrypted view back. It works on the
 deployed site too, so it is the first thing to try when someone says they cannot join. If it
-fails, a firewall or VPN is blocking UDP.
+fails, something is blocking outbound WSS on 443.
 
 ```
-npm test        # 89 engine and host-loop tests
+npm test        # 97 engine, host-loop and crypto tests
 npm run build   # production bundle
 ```
 
 The test suite covers the rules and the host loop over an in-memory transport. It deliberately
-does not mock WebRTC — `?netcheck=1` is how that part gets verified, against the real broker.
+does not mock the network — `?netcheck=1` is how that part gets verified, against a real broker.
 
 ## Deploying
 
@@ -104,12 +104,36 @@ permanent home.
 
 ## How it works
 
-The host's browser holds the only complete `GameState`. Players connect to it directly over
-WebRTC, using the free public PeerJS broker purely to introduce them — the lobby code *is* the
-host's peer id. Clients never receive the real state, only the output of
-`redactForPlayer(state, you)`, so another player's role, letters and pending choices are not on
-your machine to inspect. Every command is validated on the host against the current phase and
-the sender's role.
+The host's browser holds the only complete `GameState`. Players reach it through a free public
+MQTT broker over WSS on 443, which relays every message; the lobby code names the topic. Clients
+never receive the real state, only the output of `redactForPlayer(state, you)`, so another
+player's role, letters and pending choices are not on your machine to inspect. Every command is
+validated on the host against the current phase and the sender's role.
+
+**The broker is world-readable, so nothing readable goes on it.** Each client does an ECDH
+exchange with the host and gets its own AES-GCM key, and only ciphertext is published. The lobby
+code is mixed into key derivation, so a key agreed for one table is useless at another. The host
+and every player see the same four-character safety number: if someone sees different characters,
+they are talking to a different host. That is the check against the one real weakness here —
+somebody who knows your code could try to impersonate the table.
+
+### Why not WebRTC
+
+It was WebRTC, and it did not work. PeerJS's default ICE configuration points at
+`eu-0.turn.peerjs.com` and `us-0.turn.peerjs.com`, and **neither host resolves in DNS any more**,
+so there was no relay candidate: two players connected only when their NATs happened to allow a
+direct path. Its signalling broker was not reachable for every player either, so some could not
+even open a table. The free no-account TURN replacements are gone too —
+`openrelay.metered.ca` now resolves to `192.0.2.1`, the IANA documentation address.
+
+A relay costs a hop, which is nothing in a game with twenty-second phases, and it works wherever
+an HTTPS request works. Two independent brokers are tried in order, and a joiner asks each of
+them in turn until a host answers — a host on one broker and a guest on the other would otherwise
+never meet.
+
+Nothing depends on MQTT retained messages: EMQX's public broker silently discards them, which
+broke the first version of the handshake. Discovery is a live request/response, and the host
+publishes a heartbeat so players learn the table is gone even if a will never fires.
 
 The cost of that simplicity: **if the host closes their tab, the table closes with it.** A
 player who refreshes or drops gets their seat back automatically, because the browser keeps a
@@ -130,7 +154,8 @@ src/
     rng.ts           seeded, so a night is reproducible
   net/
     transport.ts     the Transport interface, plus the in-memory pair
-    peer.ts          the WebRTC implementation
+    relay.ts         the MQTT implementation
+    crypto.ts        per-client encryption, because the broker is public
     host.ts          the authoritative server
     client.ts        a spoke
   ui/                React, one environment with three lights
@@ -144,7 +169,8 @@ a table of exactly the roles it needs.
 ### Swapping the transport
 
 Everything network-shaped sits behind `HostTransport` and `ClientTransport` in
-`src/net/transport.ts`. If the host-closes-the-tab limitation becomes annoying, a Cloudflare
+`src/net/transport.ts`. That is what made replacing WebRTC with the relay a new file rather than
+a rewrite: the engine and the UI never knew. If the host-closes-the-tab limitation becomes annoying, a Cloudflare
 Durable Object or a small WebSocket server can be dropped in behind those two interfaces without
 the engine or the UI noticing.
 

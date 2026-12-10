@@ -17,9 +17,6 @@ export const normalizeCode = (raw: string): string =>
 export const isValidCode = (code: string): boolean =>
   code.length === CODE_LENGTH && [...code].every((c) => ALPHABET.includes(c))
 
-/** The PeerJS id a lobby code maps to. */
-export const peerIdFor = (code: string): string => `wtw-${code.toLowerCase()}`
-
 const SECRET_KEY = 'wtw.secret'
 
 /** A stable per-browser secret, so a refresh reclaims the same seat. */

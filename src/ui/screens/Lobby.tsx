@@ -47,9 +47,20 @@ export function Lobby({ lobby }: { lobby: LobbyView }) {
             ))}
           </div>
           <p className="muted small" style={{ marginTop: '0.8rem', marginBottom: 0 }}>
-            {playingCount} playing, {MIN_PLAYERS}–{MAX_PLAYERS} allowed. Read out the code{' '}
+            {playingCount} playing, {MIN_PLAYERS}–{MAX_PLAYERS} allowed.{' '}
+            Read out the code{' '}
             <strong style={{ color: 'var(--gild)', letterSpacing: '0.2em' }}>{lobby.code}</strong>{' '}
             to let people in.
+            {session.safety ? (
+              <>
+                {' '}
+                Everyone should see{' '}
+                <strong style={{ color: 'var(--moon)', letterSpacing: '0.2em' }}>
+                  {session.safety}
+                </strong>
+                ; if someone sees different characters, they joined a different table.
+              </>
+            ) : null}
           </p>
         </section>
 

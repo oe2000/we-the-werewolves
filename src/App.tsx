@@ -14,12 +14,13 @@ import './ui/theme.css'
 
 export default function App() {
   const lobbying = useConnection()
+  const conn = lobbying.connection
 
-  switch (lobbying.connection.k) {
+  switch (conn.k) {
     case 'host':
-      return <AsHost host={lobbying.connection.host} lobbying={lobbying} />
+      return <AsHost host={conn.host} safety={conn.safety} lobbying={lobbying} />
     case 'guest':
-      return <AsGuest client={lobbying.connection.client} lobbying={lobbying} />
+      return <AsGuest client={conn.client} safety={conn.safety} lobbying={lobbying} />
     default:
       return (
         <div className="app" data-phase="night">
@@ -29,12 +30,28 @@ export default function App() {
   }
 }
 
-function AsHost({ host, lobbying }: { host: GameHost; lobbying: Lobbying }) {
-  return <Framed session={useHostSession(host)} onLeave={lobbying.reset} />
+function AsHost({
+  host,
+  safety,
+  lobbying,
+}: {
+  host: GameHost
+  safety?: string
+  lobbying: Lobbying
+}) {
+  return <Framed session={{ ...useHostSession(host), safety }} onLeave={lobbying.reset} />
 }
 
-function AsGuest({ client, lobbying }: { client: GameClient; lobbying: Lobbying }) {
-  return <Framed session={useClientSession(client)} onLeave={lobbying.reset} />
+function AsGuest({
+  client,
+  safety,
+  lobbying,
+}: {
+  client: GameClient
+  safety?: string
+  lobbying: Lobbying
+}) {
+  return <Framed session={{ ...useClientSession(client), safety }} onLeave={lobbying.reset} />
 }
 
 function Framed({ session, onLeave }: { session: Session; onLeave: () => void }) {

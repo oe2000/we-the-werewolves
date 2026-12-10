@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { GameClient } from '../net/client'
 import { GameHost } from '../net/host'
-import { connectPeerClient, createPeerHost } from '../net/peer'
+import { connectRelayClient, createRelayHost } from '../net/relay'
 import '../ui/theme.css'
 
 type Status = 'running' | 'pass' | 'fail'
@@ -13,9 +13,15 @@ interface Step {
 }
 
 /**
- * Opens a real table and dials it from a second peer in this same page, so the
- * whole WebRTC path gets exercised: registering the lobby code with the public
- * broker, the data channel, and a redacted view arriving over the wire.
+ * Opens a real table and joins it from a second connection in this same page,
+ * so the whole relay path is exercised: reaching a broker, claiming a code,
+ * agreeing a key, and getting a redacted view back through it.
+ *
+ * The version of this that ran over WebRTC passed while real games were
+ * failing, because both peers were in one page on one machine and a direct
+ * candidate pair always won — TURN was never touched, and TURN was the broken
+ * part. Over a relay there is no such shortcut: every byte here takes the same
+ * path it takes between two houses, so a pass means something.
  *
  * Reachable at ?netcheck=1 in development and on a deployed build, which makes
  * it the first thing to try when a player says they cannot join.
@@ -45,23 +51,27 @@ export function NetCheck() {
     }
 
     const run = async (): Promise<void> => {
-      push('Register a lobby code with the broker', 'running')
-      const transport = await createPeerHost()
+      push('Reach a relay and claim a code', 'running')
+      const transport = await createRelayHost()
       host = new GameHost({ transport, hostName: 'Host', hostSecret: 'netcheck-host' })
       setCode(host.code)
-      push('Register a lobby code with the broker', 'pass', host.code)
+      push('Reach a relay and claim a code', 'pass', `${host.code} via ${transport.brokerLabel}`)
 
-      push('Dial that code from a second peer', 'running')
-      const clientTransport = await connectPeerClient(host.code)
+      push('Join that code from a second connection', 'running')
+      const clientTransport = await connectRelayClient(host.code)
       guest = new GameClient({ transport: clientTransport, name: 'Guest', secret: 'netcheck-guest' })
       await waitFor('the welcome', () => guest!.playerId !== null)
-      push('Dial that code from a second peer', 'pass', `seated as ${guest.playerId}`)
+      push(
+        'Join that code from a second connection',
+        'pass',
+        `seated as ${guest.playerId}, safety ${clientTransport.safetyNumber}`,
+      )
 
-      push('Receive a lobby view over the data channel', 'running')
+      push('Receive an encrypted lobby view', 'running')
       await waitFor('a lobby view', () => guest!.snapshot?.kind === 'lobby')
       const seats =
         guest.snapshot?.kind === 'lobby' ? guest.snapshot.lobby.seats.length : 0
-      push('Receive a lobby view over the data channel', 'pass', `${seats} seats visible`)
+      push('Receive an encrypted lobby view', 'pass', `${seats} seats visible`)
 
       push('Send a command back to the host', 'running')
       guest.lobbyAction({ a: 'start' })
@@ -98,7 +108,7 @@ export function NetCheck() {
           <em>check</em>
         </h1>
         <p className="tagline">
-          Two peers, one page, the real WebRTC path. If this passes here, hosting and joining
+          Two connections, one page, the real relay. If this passes here, hosting and joining
           work from this browser and network.
         </p>
 
@@ -130,7 +140,8 @@ export function NetCheck() {
         {done ? <p style={{ color: 'var(--gild)' }}>All four passed. {code} answered itself.</p> : null}
         {failed ? (
           <p className="err" style={{ maxWidth: '44ch', textAlign: 'center' }}>
-            A firewall, VPN or corporate network is the usual cause. WebRTC needs UDP out.
+            Both relays were unreachable. Something is blocking outbound WSS on 443 — a
+            corporate proxy or a filtering VPN is the usual cause.
           </p>
         ) : null}
 
